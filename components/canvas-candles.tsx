@@ -2,27 +2,23 @@
 
 import React, { useEffect, useRef, useCallback } from "react";
 
-// Module-scope variables for smooth live-candle close + micro-oscillation (visual only)
-let liveCloseTarget = 0;
-let liveCloseFiltered = 0;
-let wiggle = 0;
+// Canvas module scope - smooth live close rendering
+let closeTarget = 0;
+let closeSmooth = 0;
 
-// Smooth + wiggle config
-const EMA_ALPHA = 0.33;  // 0.25–0.45 good
-const WIGGLE_DECAY = 0.85;       // AR(1) mean reversion
-const WIGGLE_NOISE = 0.003;      // ~0.3% of price
-
-export function onTickFromHook(price: number) {
-  liveCloseTarget = price; // bridge from hook's onTick
+export function onLiveTick(price: number) {
+  closeTarget = price;
 }
 
-function getVisualClose(): number {
-  if (!liveCloseFiltered) liveCloseFiltered = liveCloseTarget || 0;
-  // EMA toward true close
-  liveCloseFiltered += EMA_ALPHA * (liveCloseTarget - liveCloseFiltered);
-  // Mean-reverting wiggle (visual only)
-  wiggle = WIGGLE_DECAY * wiggle + (Math.random() * 2 - 1) * WIGGLE_NOISE;
-  return liveCloseFiltered * (1 + wiggle);
+function getCloseForDraw(): number {
+  const alpha = 0.32;                     // 0.28–0.4
+  if (!closeSmooth) closeSmooth = closeTarget;
+  closeSmooth += alpha * (closeTarget - closeSmooth);
+  return closeSmooth;
+}
+
+export function onTickFromHook(price: number) {
+  onLiveTick(price); // bridge from hook's onTick
 }
 
 export type Candle = {
@@ -66,10 +62,10 @@ export function CanvasCandles({
   showPriceLine = true,
   priceLabelFormatter = (v)=> v.toFixed(3) + "x",
   colors = {
-    up: "#00ff88",    // Bright neon green (rugs.fun style)
-    down: "#ff4757",  // Bright red (rugs.fun style)  
-    grid: "#4a5568",  // Darker grid for better contrast
-    text: "#718096"   // Muted text
+    up: "rgb(4,201,80)",    // Green-500 as requested
+    down: "#ff4757",        // Bright red (rugs.fun style)  
+    grid: "#4a5568",        // Darker grid for better contrast
+    text: "#718096"         // Muted text
   },
 }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -143,8 +139,8 @@ export function CanvasCandles({
     const current = yDomainRef.current;
     const completedCount = completed.length;
     
-    // Freeze Y-scale during rounds: recompute only every 10 completed candles (never on intra-tick)
-    if (completedCount === 0 || completedCount % 10 === 0 || current.lastUpdate === 0) {
+    // Freeze Y-scale during rounds: recompute only every 8 completed candles (never on intra-tick)
+    if (completedCount === 0 || completedCount % 8 === 0 || current.lastUpdate === 0) {
       let min = Infinity, max = -Infinity;
       
       // Use last 60 completed candles for stable scaling (exclude live candle from scaling)
@@ -251,9 +247,9 @@ export function CanvasCandles({
     ctx.stroke();
     ctx.restore();
     
-    // Price pill - show on desktop (right side) or mobile (left side)
+    // Price label - show on desktop (right side) or mobile (left side) - no background pill
     const label = priceLabelFormatter(lastClose);
-    ctx.font = "bold 12px DynaPuff, cursive, sans-serif";
+    ctx.font = "bold 22px DynaPuff, cursive, sans-serif";
     const textW = Math.ceil(ctx.measureText(label).width);
     const boxW = textW + 16;
     const boxH = 20;
@@ -265,34 +261,8 @@ export function CanvasCandles({
       : W - currentPadding.r - boxW - 4); // Right side on desktop
     const boxY = Math.round(Math.max(currentPadding.t, Math.min(y - boxH/2, currentPadding.t + plotH - boxH)));
     
-    // Rounded rect with crisp shadow
-    const r = 6;
+    // White text only - no background pill
     ctx.save();
-    
-    // Shadow with proper DPR scaling (avoid double glow)
-    ctx.shadowColor = "rgba(0,0,0,0.25)";
-    ctx.shadowBlur = 6; // After DPR scaling
-    ctx.shadowOffsetX = 0;
-    ctx.shadowOffsetY = 2;
-    
-    ctx.fillStyle = lineCol;
-    ctx.globalAlpha = 0.95;
-    ctx.beginPath();
-    ctx.moveTo(boxX + r, boxY);
-    ctx.arcTo(boxX + boxW, boxY, boxX + boxW, boxY + boxH, r);
-    ctx.arcTo(boxX + boxW, boxY + boxH, boxX, boxY + boxH, r);
-    ctx.arcTo(boxX, boxY + boxH, boxX, boxY, r);
-    ctx.arcTo(boxX, boxY, boxX + boxW, boxY, r);
-    ctx.closePath();
-    ctx.fill();
-    
-    // Reset shadow for text
-    ctx.shadowColor = "transparent";
-    ctx.shadowBlur = 0;
-    ctx.shadowOffsetX = 0;
-    ctx.shadowOffsetY = 0;
-    
-    // Label text at integer pixels for crisp rendering
     ctx.fillStyle = "#ffffff";
     ctx.globalAlpha = 1;
     ctx.textAlign = "center";
@@ -303,44 +273,6 @@ export function CanvasCandles({
     prevPriceYRef.current = y;
   }, [resolveThemeColors, getCurrentPadding, priceLabelFormatter]);
 
-  const drawRugOverlay = useCallback((ctx: CanvasRenderingContext2D, W: number, H: number) => {
-    // Semi-transparent dark overlay with rugs.fun styling
-    ctx.save();
-    ctx.fillStyle = "rgba(0, 0, 0, 0.9)";
-    ctx.fillRect(0, 0, W, H);
-    
-    const currentPadding = getCurrentPadding();
-    const centerX = (W - currentPadding.r) / 2; // Center in chart area
-    const centerY = H / 2;
-    
-    // Background text (like rugs.fun watermark)
-    ctx.fillStyle = "rgba(139, 69, 19, 0.1)"; // Dark brown with low opacity
-    ctx.font = "bold 120px DynaPuff, cursive, sans-serif";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText("Rugged", centerX, centerY);
-    
-    // Main rug message with rugs.fun style
-    ctx.fillStyle = "#ef4444";
-    ctx.font = "bold 32px DynaPuff, cursive, sans-serif";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText("💥 Rugged!", centerX, centerY - 40);
-    
-    // Subtitle matching rugs.fun
-    ctx.font = "18px DynaPuff, cursive, sans-serif";
-    ctx.fillStyle = "#ffffff";
-    ctx.fillText("Thanks for playing 😹👊", centerX, centerY + 10);
-    
-    // Small text for phase indication
-    if (phase === "resetting") {
-      ctx.font = "14px DynaPuff, cursive, sans-serif";
-      ctx.fillStyle = "#cccccc";
-      ctx.fillText("Starting new round...", centerX, centerY + 40);
-    }
-    
-    ctx.restore();
-  }, [getCurrentPadding, phase]);
 
   // Visual damping helper - reduces early pump appearance
   const applyVisualDamping = useCallback((candle: Candle, index: number, totalCandles: number) => {
@@ -436,7 +368,7 @@ export function CanvasCandles({
         // Draw live candle with enhanced styling (use damped version + visual close)
         const c = dampedLive!;
         const o = c.openClose[0];
-        const cl = getVisualClose() || c.openClose[1]; // Use visual close with wiggle
+        const cl = getCloseForDraw() || c.openClose[1]; // Use smooth close for buttery feel
         const yO = yFor(o), yC = yFor(cl);
         const yH = yFor(c.high), yL = yFor(c.low);
         
@@ -535,18 +467,15 @@ export function CanvasCandles({
       const prev = all[all.length - 2] ?? last;
       // Use visual close for live candle in overlay
       const lastClose = live && all[all.length - 1] === dampedLive 
-        ? getVisualClose() || last.openClose[1]
+        ? getCloseForDraw() || last.openClose[1]
         : last.openClose[1];
       const prevClose = prev.openClose[1];
       
       drawOverlay(lastClose, prevClose, yFor);
     }
     
-    // Rug overlay (drawn on base canvas for full coverage)
-    if (phase === "rug" || phase === "resetting") {
-      drawRugOverlay(ctx, W, H);
-    }
-  }, [completed, live, phase, computeYDomain, getCurrentPadding, candleWidth, resolveThemeColors, createOffscreenGrid, showPriceLine, drawOverlay, drawRugOverlay, applyVisualDamping]);
+    // Rug overlay now handled by RoundOverlay React component
+  }, [completed, live, phase, computeYDomain, getCurrentPadding, candleWidth, resolveThemeColors, createOffscreenGrid, showPriceLine, drawOverlay, applyVisualDamping]);
 
   // DPR scaling on resize and orientation change
   useEffect(() => {
@@ -608,7 +537,7 @@ export function CanvasCandles({
     
     let rafId: number;
     let lastDrawTime = 0;
-    const targetFPS = 30; // Limit to 30fps for better performance
+    const targetFPS = 20; // Reduced to 20fps for smoother, less jittery feel
     const frameInterval = 1000 / targetFPS;
     
     const animate = (currentTime: number) => {

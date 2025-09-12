@@ -2,6 +2,34 @@
 import seedrandom from "seedrandom";
 import { EngineParams } from "./derive-params";
 
+/**
+ * Per-candle pace plan (seeded) - creates deterministic timing variations
+ */
+function makePacePlan(seed: string, gameId: string, k: number, n: number) {
+  const rng = seedrandom(`${seed}-${gameId}-pace-${k}`);
+  const total = 1600 + rng() * 1600;     // 1.6s–3.2s per candle
+  const w = Array.from({length: n}, () => Math.exp(2.2 * (rng() - 0.5)));
+  const sum = w.reduce((a, b) => a + b, 0);
+  const gaps = w.map(v => v / sum * total)
+                .map(g => Math.min(Math.max(g, 45), 480)); // clamps
+  // renorm to keep total close
+  const s2 = gaps.reduce((a, b) => a + b, 0), scale = total / s2;
+  return gaps.map(g => g * scale);
+}
+
+/**
+ * Per-candle micro momentum (seeded) - creates intra-candle "tug-of-war"
+ */
+function makeMicroMod(seed: string, gameId: string, k: number) {
+  const rng = seedrandom(`${seed}-${gameId}-micro-${k}`);
+  let m = (rng() * 2 - 1) * 0.25;          // initial momentum [-0.25, 0.25]
+  return () => {
+    // AR(1): persistent sign with noise -> runs & pullbacks
+    m = 0.86 * m + (rng() * 2 - 1) * 0.28;
+    return Math.max(-0.9, Math.min(0.9, m)); // clamp
+  };
+}
+
 /** Copied & minimally adapted from the verify page */
 export function driftPrice(
   price: number,
@@ -14,7 +42,8 @@ export function driftPrice(
   version: "v1" | "v3" = "v3",
   GOD_CANDLE_CHANCE = 0.00001,
   GOD_CANDLE_MOVE = 10.0,
-  STARTING_PRICE = 1.0
+  STARTING_PRICE = 1.0,
+  microMod?: () => number
 ) {
   if (version === "v3" && randFn() < GOD_CANDLE_CHANCE && price <= 100 * STARTING_PRICE) {
     return price * GOD_CANDLE_MOVE;
@@ -25,12 +54,22 @@ export function driftPrice(
     const moveSize = BIG_MOVE_MIN + randFn() * (BIG_MOVE_MAX - BIG_MOVE_MIN);
     change = randFn() > 0.5 ? moveSize : -moveSize;
   } else {
-    const drift = DRIFT_MIN + randFn() * (DRIFT_MAX - DRIFT_MIN);
-    // v1 vs v3 volatility difference preserved
-    const volatility = version === "v1"
+    // More balanced drift calculation
+    const baseDrift = DRIFT_MIN + randFn() * (DRIFT_MAX - DRIFT_MIN);
+    
+    // Add mean-reversion tendency (pulls toward starting price) - stronger upward bias
+    const meanReversion = (STARTING_PRICE - price) * 0.0015;
+    
+    // Base volatility calculation
+    const baseVol = version === "v1" 
       ? 0.005 * Math.sqrt(price)
       : 0.005 * Math.min(10, Math.sqrt(price));
-    change = drift + volatility * (2 * randFn() - 1);
+    
+    // Inject micro momentum (per candle) to create tug-of-war dynamics
+    const micro = microMod?.() ?? 0;        // -0.9..0.9
+    const epsilon = baseVol * ((2 * randFn() - 1) + 0.9 * micro); // steer noise a bit
+    
+    change = baseDrift + meanReversion + epsilon;
   }
 
   const next = price * (1 + change);
@@ -80,6 +119,7 @@ export function startCandlesEngine(
   // candle accumulators
   let o = price, h = price, l = price;
   let candleTick = 0;
+  let candleIndex = 0;
   let phase: EnginePhase = "running";
 
   let isRunning = true;
@@ -87,18 +127,20 @@ export function startCandlesEngine(
   let lastSimTime = performance.now();
   let visTimer: NodeJS.Timeout | null = null;
   
-  // Per-candle timing variance
-  let candleTickSpeed = 1.0; // Current candle's relative speed multiplier
-  let ticksInCurrentCandle = 0;
+  // Per-candle deterministic pacing and micro momentum
+  let currentPacePlan: number[] = [];
+  let paceIndex = 0;
+  let currentMicroMod: (() => number) | undefined = undefined;
   
-  function generateCandleTickSpeed(): number {
-    // Each candle gets its own speed: 0.4x to 2.5x normal speed
-    // Some candles fill very slowly, others relatively quickly
-    const speedVariance = 0.4 + rng() * 2.1; // 0.4 - 2.5x
+  function initializeNewCandle() {
+    // Generate pace plan for this candle
+    currentPacePlan = makePacePlan(serverSeed, gameId, candleIndex, p.CANDLE_SIZE!);
+    paceIndex = 0;
     
-    // Add some clustering - prefer slower speeds more often
-    const slowBias = Math.pow(rng(), 1.5); // Bias toward lower values
-    return 0.3 + slowBias * 2.2; // 0.3x - 2.5x with slow bias
+    // Generate micro momentum modulator for this candle
+    currentMicroMod = makeMicroMod(serverSeed, gameId, candleIndex);
+    
+    console.log(`🎲 New candle ${candleIndex} pace plan:`, currentPacePlan.map(t => Math.round(t)).join(",") + "ms");
   }
 
   function processTick() {
@@ -205,12 +247,13 @@ export function startCandlesEngine(
       return stop();
     }
 
-    // Price step
+    // Price step with micro momentum
     price = driftPrice(
       price,
       p.DRIFT_MIN, p.DRIFT_MAX,
       p.BIG_MOVE_CHANCE, p.BIG_MOVE_MIN, p.BIG_MOVE_MAX,
-      rng, p.VERSION!, p.GOD_CANDLE_CHANCE, p.GOD_CANDLE_MOVE, p.STARTING_PRICE
+      rng, p.VERSION!, p.GOD_CANDLE_CHANCE, p.GOD_CANDLE_MOVE, p.STARTING_PRICE,
+      currentMicroMod
     );
 
     // Emit tick for live candle updates
@@ -230,34 +273,35 @@ export function startCandlesEngine(
         high: h,
         low: l,
       };
-      console.log("🕯️ Emitting candle at tick", tick, "price", price.toFixed(4), "speed was", candleTickSpeed.toFixed(2) + "x");
+      console.log("🕯️ Emitting candle", candleIndex, "at tick", tick, "price", price.toFixed(4));
       cbs.onCandle(candle);
-      // reset for next candle and generate new speed
+      // reset for next candle
       o = price; h = price; l = price; candleTick = 0;
-      ticksInCurrentCandle = 0;
-      candleTickSpeed = generateCandleTickSpeed();
-      console.log("🎲 New candle speed:", candleTickSpeed.toFixed(2) + "x");
+      candleIndex++;
+      initializeNewCandle();
     }
   }
 
   function scheduleNextVisualTick() {
     if (!isRunning) return;
     
-    // Tempo phrases: modulate Poisson mean with low-freq sine
-    const t = performance.now() * 0.001;
-    const tempoFactor = 0.8 + 0.4 * (0.5 + 0.5 * Math.sin(t * 0.35)); // 0.8–1.2x
+    // Use deterministic pace plan if available, otherwise fallback to original timing
+    let delayMs: number;
     
-    // Apply per-candle speed multiplier + intra-candle variation
-    const candleProgress = ticksInCurrentCandle / p.CANDLE_SIZE;
-    const intraCandleVariation = 0.7 + 0.6 * Math.random(); // 0.7x - 1.3x per tick
-    const candleSpeedFactor = (1.0 / candleTickSpeed) * intraCandleVariation;
-    const mean = p.VIS_TICK_MS_BASE * tempoFactor * candleSpeedFactor;
+    if (currentPacePlan.length > 0 && paceIndex < currentPacePlan.length) {
+      // Use seeded pace plan timing
+      delayMs = Math.max(20, Math.round(currentPacePlan[paceIndex]));
+      paceIndex++;
+    } else {
+      // Fallback to original tempo system (for edge cases)
+      const t = performance.now() * 0.001;
+      const tempoFactor = 0.8 + 0.4 * (0.5 + 0.5 * Math.sin(t * 0.35));
+      const mean = p.VIS_TICK_MS_BASE * tempoFactor;
+      const lambda = 1 / mean;
+      delayMs = Math.max(20, Math.round(-Math.log(1 - Math.random()) / lambda));
+    }
     
-    // Exponential / Poisson: random gaps around adjusted mean
-    const lambda = 1 / mean;
-    const jitterMs = Math.max(20, Math.round(-Math.log(1 - Math.random()) / lambda));
-    
-    visTimer = setTimeout(emitOneVisualTick, jitterMs);
+    visTimer = setTimeout(emitOneVisualTick, delayMs);
   }
 
   function emitOneVisualTick() {
@@ -278,9 +322,8 @@ export function startCandlesEngine(
       if (!isRunning) break;
     }
     
-    // Emit visual tick and track candle progress
+    // Emit visual tick
     if (stepsThisTick > 0) {
-      ticksInCurrentCandle += stepsThisTick;
       cbs.onTick?.(price);
     }
     
@@ -292,9 +335,8 @@ export function startCandlesEngine(
   // Start the visual tick system
   console.log("🎮 Starting candles engine with params:", p);
   
-  // Initialize first candle speed
-  candleTickSpeed = generateCandleTickSpeed();
-  console.log("🎲 First candle speed:", candleTickSpeed.toFixed(2) + "x");
+  // Initialize first candle
+  initializeNewCandle();
   
   scheduleNextVisualTick();
 

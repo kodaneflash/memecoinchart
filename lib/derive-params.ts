@@ -29,23 +29,24 @@ export function deriveParams(serverSeed: string, gameId: string): EngineParams {
   const pick = (a: number, b: number) => a + rng() * (b - a);
 
   return {
-    DRIFT_MIN:           pick(-0.0020, -0.0005),
-    DRIFT_MAX:           pick( 0.0100,  0.0300),
-    BIG_MOVE_CHANCE:     pick(0.15, 0.25),
-    BIG_MOVE_MIN:        pick(0.015, 0.025),
-    BIG_MOVE_MAX:        pick(0.040, 0.070),
-    RUG_PROB:            pick(0.003, 0.008),
-    CANDLE_SIZE: Math.floor(pick(8, 12)), // More frames per candle = slower growth
+    // More balanced drift - better upward bias for longer games
+    DRIFT_MIN:           pick(-0.0030,  0.0010), // Reduced downward bias
+    DRIFT_MAX:           pick( 0.0020,  0.0080), // Better upward potential
+    BIG_MOVE_CHANCE:     pick(0.08, 0.15),      // Reduced big move frequency
+    BIG_MOVE_MIN:        pick(0.010, 0.020),    // Smaller big moves
+    BIG_MOVE_MAX:        pick(0.025, 0.045),    // Less extreme pumps
+    RUG_PROB:            pick(0.0025, 0.0045), // Balanced rug probability for 15-20 second games
+    CANDLE_SIZE: Math.floor(pick(18, 34)), // More ticks per candle for longer duration
     VERSION: "v3",
     GOD_CANDLE_CHANCE: 0.00001,
     GOD_CANDLE_MOVE:   10,
     STARTING_PRICE:    1.0,
-    MIN_TICKS_BEFORE_RUG: 120,
-    MAX_TICKS: 4000,
+    MIN_TICKS_BEFORE_RUG: 180,  // Minimum 6-8 candles (180 ticks / ~15 ticks per candle)
+    MAX_TICKS: 600,              // Maximum ~20 seconds of gameplay
 
     // Decouple physics from visuals:
-    SIM_DT_MS: 60,             // deterministic "physics" step
-    VIS_TICK_MS_BASE: Math.round(pick(120, 200)), // visual tempo baseline (slower)
+    SIM_DT_MS: 60,             // deterministic "physics" step (unchanged math)
+    VIS_TICK_MS_BASE: Math.round(pick(180, 300)), // visual tempo baseline (much slower)
     RUG_AT_END: true,          // force rug at end for demo
   };
 }

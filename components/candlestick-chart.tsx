@@ -1,22 +1,25 @@
 "use client";
 
-import React, { useMemo } from "react";
+import React, { useMemo, useState, useCallback } from "react";
 import { ChartContainer } from "@/components/ui/chart";
 import { useCrashCandles } from "@/hooks/useCrashCandles";
 import { CanvasCandles } from "@/components/canvas-candles";
-import { deriveParams } from "@/lib/derive-params";
+import { RoundOverlay } from "@/components/round-overlay";
 
 function CandlestickChart() {
-  // Seed + params: change to whatever you like; same tuple → same candles
-  const seed = "mvp-seed-0001";
-  const gameId = "demo-1";
-
-  const params = useMemo(
-    () => deriveParams(seed, gameId),
-    [seed, gameId]
-  );
-
-  const { completed, live, phase } = useCrashCandles(seed, gameId, params);
+  // Drive rounds from parent with roundId state
+  const baseSeed = "mvp-seed-0001";
+  const [roundId, setRoundId] = useState(1);
+  
+  // Generate unique gameId for each round - hook will derive params internally
+  const gameId = useMemo(() => `${Date.now()}-${roundId}`, [roundId]);
+  
+  const { completed, live, phase } = useCrashCandles(baseSeed, gameId);
+  
+  // Restart handler for overlay
+  const startNextRound = useCallback(() => {
+    setRoundId(r => r + 1); // triggers new gameId → new params → fresh run
+  }, []);
 
   return (
     <div className="w-full">
@@ -34,15 +37,23 @@ function CandlestickChart() {
             padding={{ l: 48, r: 280, t: 16, b: 24 }} // Desktop with right panel space
             mobilePadding={{ l: 16, r: 16, t: 16, b: 24 }} // Mobile-optimized padding
             colors={{
-              up: "#00ff88",    // Bright neon green (rugs.fun style)
-              down: "#ff4757",  // Bright red (rugs.fun style)  
-              grid: "#4a5568",  // Darker grid for better contrast
-              text: "#718096"   // Muted text
+              up: "rgb(4,201,80)",    // Green-500 as requested
+              down: "#ff4757",        // Bright red (rugs.fun style)  
+              grid: "#4a5568",        // Darker grid for better contrast
+              text: "#718096"         // Muted text
             }}
             showPriceLine={true}
             priceLabelFormatter={(v) => v.toFixed(3) + "x"}
             candleWidth={10}
             gridLines={8}
+          />
+          
+          {/* Post-rug countdown overlay */}
+          <RoundOverlay
+            phase={phase}
+            onStartNextRound={startNextRound}
+            showAfterRugMs={2000}   // show rug splash for 2s first
+            countdownSeconds={6}    // then 6s countdown
           />
           
           {/* Right panel placeholder for leaderboard (hidden on mobile) */}

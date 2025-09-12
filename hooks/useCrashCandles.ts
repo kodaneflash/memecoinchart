@@ -3,18 +3,18 @@
 
 import { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import { Candle, EnginePhase, startCandlesEngine } from "@/lib/candles-engine";
-import { EngineParams } from "@/lib/derive-params";
+import { EngineParams, deriveParams } from "@/lib/derive-params";
 import { onTickFromHook } from "@/components/canvas-candles";
 
 const MAX_CANDLES = 1000;
 
 export function useCrashCandles(
-  seed: string,
-  gameId: string,
-  params: EngineParams
+  baseSeed: string,
+  initialGameId?: string
 ) {
   const [completed, setCompleted] = useState<Candle[]>([]);
   const [phase, setPhase] = useState<EnginePhase>("running");
+  const [gameId, setGameId] = useState(initialGameId || `game-${Date.now()}`);
   const liveRef = useRef<Candle | null>(null);
 
   const pendingRef = useRef<Candle[]>([]);
@@ -22,7 +22,8 @@ export function useCrashCandles(
   const stopRef = useRef<(() => void) | null>(null);
   const runIdRef = useRef(0);                // NEW: identifies the active run
 
-  // Stable params hash so the effect doesn't churn
+  // Derive params dynamically from current gameId
+  const params = useMemo(() => deriveParams(baseSeed, gameId), [baseSeed, gameId]);
   const paramHash = useMemo(() => JSON.stringify(params), [params]);
 
   const scheduleFlush = useCallback(() => {
@@ -53,7 +54,7 @@ export function useCrashCandles(
   }, []);
 
   useEffect(() => {
-    console.log("🚀 useCrashCandles effect starting", { seed, gameId, params });
+    console.log("🚀 useCrashCandles effect starting", { baseSeed, gameId, params });
     
     // Clean up any previous run (StrictMode mounts twice)
     stopRef.current?.();
@@ -72,7 +73,7 @@ export function useCrashCandles(
     liveRef.current = null;
     setPhase("running");
 
-    const ctl = startCandlesEngine(seed, gameId, params, {
+    const ctl = startCandlesEngine(baseSeed, gameId, params, {
       onTick(price) {
         if (runIdRef.current !== myRun) return; // Guard against stale callbacks
         
@@ -124,7 +125,7 @@ export function useCrashCandles(
         console.log("🎭 Phase change:", p);
         setPhase(p);
         
-        // Handle restart after rug
+        // Handle restart after rug - start new game with different parameters
         if (p === "running" && phase === "resetting") {
           console.log("🔄 Restarting game after rug");
           // Clear state for new round
@@ -132,11 +133,12 @@ export function useCrashCandles(
           liveRef.current = null;
           pendingRef.current = [];
           
-          // Start new engine with new derived params
+          // Start new game with randomized gameId for variety
           setTimeout(() => {
-            // This would normally increment gameId or change seed for variety
-            console.log("🎮 Would start new game with different parameters");
-          }, 100);
+            const newGameId = `game-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+            console.log("🎮 Starting new game with gameId:", newGameId);
+            setGameId(newGameId);
+          }, 1500); // Longer delay to show rug message
         }
       },
       onRug(tick) {
@@ -163,7 +165,7 @@ export function useCrashCandles(
       pendingRef.current = [];
       liveRef.current = null;
     };
-  }, [seed, gameId, paramHash, scheduleFlush]);
+  }, [baseSeed, gameId, paramHash, scheduleFlush]);
 
   return { 
     completed, 
