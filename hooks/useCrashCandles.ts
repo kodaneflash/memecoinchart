@@ -14,7 +14,9 @@ export function useCrashCandles(
 ) {
   const [completed, setCompleted] = useState<Candle[]>([]);
   const [phase, setPhase] = useState<EnginePhase>("running");
-  const [gameId, setGameId] = useState(initialGameId || `game-${Date.now()}`);
+  // Use the initialGameId directly - don't maintain internal state
+  // This ensures the hook restarts when the parent changes the gameId
+  const gameId = initialGameId || `game-${Date.now()}`;
   const liveRef = useRef<Candle | null>(null);
 
   const pendingRef = useRef<Candle[]>([]);
@@ -24,7 +26,6 @@ export function useCrashCandles(
 
   // Derive params dynamically from current gameId
   const params = useMemo(() => deriveParams(baseSeed, gameId), [baseSeed, gameId]);
-  const paramHash = useMemo(() => JSON.stringify(params), [params]);
 
   const scheduleFlush = useCallback(() => {
     if (rafIdRef.current != null) return;
@@ -69,8 +70,10 @@ export function useCrashCandles(
     const myRun = runIdRef.current;
     console.log("🆔 Starting run ID:", myRun);
 
+    // Clear state for new game
     pendingRef.current = [];
     liveRef.current = null;
+    setCompleted([]); // Reset completed candles for new game
     setPhase("running");
 
     const ctl = startCandlesEngine(baseSeed, gameId, params, {
@@ -125,21 +128,8 @@ export function useCrashCandles(
         console.log("🎭 Phase change:", p);
         setPhase(p);
         
-        // Handle restart after rug - start new game with different parameters
-        if (p === "running" && phase === "resetting") {
-          console.log("🔄 Restarting game after rug");
-          // Clear state for new round
-          setCompleted([]);
-          liveRef.current = null;
-          pendingRef.current = [];
-          
-          // Start new game with randomized gameId for variety
-          setTimeout(() => {
-            const newGameId = `game-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
-            console.log("🎮 Starting new game with gameId:", newGameId);
-            setGameId(newGameId);
-          }, 1500); // Longer delay to show rug message
-        }
+        // Phase changes are now handled by RoundOverlay component
+        // No auto-restart logic needed here
       },
       onRug(tick) {
         if (runIdRef.current !== myRun) return;
@@ -165,7 +155,7 @@ export function useCrashCandles(
       pendingRef.current = [];
       liveRef.current = null;
     };
-  }, [baseSeed, gameId, paramHash, scheduleFlush]);
+  }, [baseSeed, gameId, scheduleFlush]);
 
   return { 
     completed, 

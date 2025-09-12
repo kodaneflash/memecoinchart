@@ -150,52 +150,27 @@ export function startCandlesEngine(
       phase = "rug";
       cbs.onPhase?.(phase);
       
-      // Close current candle at pre-rug price if in progress
-      if (candleTick > 0) {
-        const candle: Candle = {
-          date: new Date().toISOString(),
-          openClose: [o, price],
-          high: Math.max(h, price),
-          low: Math.min(l, price),
-        };
-        cbs.onCandle(candle);
-      }
-      
-      // Create dramatic crash candle - long red with multiple ticks
+      // Create dramatic crash candle - pure red line (crash only)
       const rugPrice = Math.max(price * 0.005, 0.0001); // 99.5% crash
-      let crashPrice = price;
       
-      // Emit several crash ticks for dramatic effect
-      for (let i = 0; i < 8; i++) {
-        crashPrice = crashPrice * 0.7; // Each tick drops 30%
-        if (crashPrice < rugPrice) crashPrice = rugPrice;
-        cbs.onTick?.(crashPrice);
-      }
-      
-      // Final rug candle
+      // Final rug candle - CRITICAL FIX: high should equal open, low should equal close
+      // This creates a pure red line with no green component
       const rugCandle: Candle = {
         date: new Date().toISOString(),
-        openClose: [price, rugPrice],
-        high: price,
-        low: rugPrice,
+        openClose: [price, rugPrice], // Open high, close very low
+        high: price,                  // High equals open (no green line above)
+        low: rugPrice,               // Low equals close (pure red crash)
       };
+      
+      console.log("💥 Created crash candle:", { 
+        open: price.toFixed(4), 
+        close: rugPrice.toFixed(4), 
+        high: price.toFixed(4), 
+        low: rugPrice.toFixed(4) 
+      });
+      
       cbs.onCandle(rugCandle);
       cbs.onRug?.(tick);
-      
-      // Show rug overlay, then reset after delay
-      setTimeout(() => {
-        phase = "resetting";
-        cbs.onPhase?.(phase);
-        
-        // Reset after showing message
-        setTimeout(() => {
-          // This would trigger a new game in practice
-          console.log("🔄 Game reset - would start new round");
-          // Signal that we're ready to restart
-          phase = "running";
-          cbs.onPhase?.(phase);
-        }, 1200);
-      }, 2000);
       
       return stop();
     }
@@ -212,35 +187,25 @@ export function startCandlesEngine(
       phase = "rug";
       cbs.onPhase?.(phase);
       
-      // Close current candle at pre-rug price
-      if (candleTick > 0) {
-        const candle: Candle = {
-          date: new Date().toISOString(),
-          openClose: [o, price],
-          high: Math.max(h, price),
-          low: Math.min(l, price),
-        };
-        cbs.onCandle(candle);
-      }
-      
-      // Create dramatic crash candle
+      // Create dramatic crash candle - pure red line (crash only)
       const rugPrice = Math.max(price * 0.01, 0.0001); // 99% crash
-      let crashPrice = price;
       
-      // Emit crash ticks for live animation
-      for (let i = 0; i < 6; i++) {
-        crashPrice = crashPrice * 0.75;
-        if (crashPrice < rugPrice) crashPrice = rugPrice;
-        cbs.onTick?.(crashPrice);
-      }
-      
-      // Final rug candle
+      // Final rug candle - CRITICAL FIX: high should equal open, low should equal close
+      // This creates a pure red line with no green component
       const rugCandle: Candle = {
         date: new Date().toISOString(),
-        openClose: [price, rugPrice],
-        high: price,
-        low: rugPrice,
+        openClose: [price, rugPrice], // Open high, close very low
+        high: price,                  // High equals open (no green line above)
+        low: rugPrice,               // Low equals close (pure red crash)
       };
+      
+      console.log("💥 Created crash candle:", { 
+        open: price.toFixed(4), 
+        close: rugPrice.toFixed(4), 
+        high: price.toFixed(4), 
+        low: rugPrice.toFixed(4) 
+      });
+      
       cbs.onCandle(rugCandle);
       cbs.onRug?.(tick);
       
