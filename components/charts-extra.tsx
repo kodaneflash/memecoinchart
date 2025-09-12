@@ -1,6 +1,14 @@
-import { TooltipProps } from "recharts";
+// Removed unused TooltipProps import
 
-interface CustomTooltipContentProps extends TooltipProps<number, string> {
+interface CustomTooltipContentProps {
+  active?: boolean;
+  payload?: Array<{
+    dataKey: string;
+    value: number;
+    color?: string;
+    name?: string;
+  }>;
+  label?: string;
   colorMap?: Record<string, string>;
   labelMap?: Record<string, string>;
   // Optional array to define display order

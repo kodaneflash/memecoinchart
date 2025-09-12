@@ -14,18 +14,6 @@ export default function Home() {
         <div className="bg-card rounded-lg border p-6">
           <CandlestickChart />
         </div>
-        
-        <div className="mt-6 text-sm text-muted-foreground">
-          <p className="mb-2">
-            <strong>Game Mechanics:</strong> Price starts at 1.0x and ticks up/down every 60ms
-          </p>
-          <ul className="list-disc list-inside space-y-1 ml-4">
-            <li><strong>Drift:</strong> Small movements (0.05% - 0.2%)</li>
-            <li><strong>Big Moves:</strong> 3.5% chance for 2% - 6% jumps</li>
-            <li><strong>God Candles:</strong> 0.001% chance for 10x multiplier</li>
-            <li><strong>Rug Risk:</strong> 0.12% chance per tick to crash</li>
-          </ul>
-        </div>
       </div>
     </div>
   );

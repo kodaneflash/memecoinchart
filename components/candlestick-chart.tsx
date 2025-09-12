@@ -4,28 +4,17 @@ import React, { useMemo } from "react";
 import { ChartContainer } from "@/components/ui/chart";
 import { useCrashCandles } from "@/hooks/useCrashCandles";
 import { CanvasCandles } from "@/components/canvas-candles";
+import { deriveParams } from "@/lib/derive-params";
 
 function CandlestickChart() {
   // Seed + params: change to whatever you like; same tuple → same candles
   const seed = "mvp-seed-0001";
   const gameId = "demo-1";
 
-  const params = useMemo(() => ({
-    DRIFT_MIN: 0.0005,
-    DRIFT_MAX: 0.0020,
-    BIG_MOVE_CHANCE: 0.035,
-    BIG_MOVE_MIN: 0.02,
-    BIG_MOVE_MAX: 0.06,
-    GOD_CANDLE_CHANCE: 0.00001,
-    GOD_CANDLE_MOVE: 10.0,
-    RUG_PROB: 0.0012,
-    MIN_TICKS_BEFORE_RUG: 150, // About 15 seconds at 90ms ticks
-    STARTING_PRICE: 1.0,
-    MAX_TICKS: 3000, // Shorter rounds for demo
-    VERSION: "v3" as const,
-    TICK_MS: 90,     // Slower pacing
-    CANDLE_SIZE: 10, // More ticks per candle
-  }), []);
+  const params = useMemo(
+    () => deriveParams(seed, gameId),
+    [seed, gameId]
+  );
 
   const { completed, live, phase } = useCrashCandles(seed, gameId, params);
 
@@ -42,11 +31,13 @@ function CandlestickChart() {
             live={live}
             phase={phase}
             className="h-[420px] w-full"
+            padding={{ l: 48, r: 280, t: 16, b: 24 }} // Desktop with right panel space
+            mobilePadding={{ l: 16, r: 16, t: 16, b: 24 }} // Mobile-optimized padding
             colors={{
-              up: "#22c55e",    // Bright green
-              down: "#ef4444",  // Bright red  
-              grid: "#6b7280",  // Muted gray
-              text: "#6b7280"   // Muted gray
+              up: "#00ff88",    // Bright neon green (rugs.fun style)
+              down: "#ff4757",  // Bright red (rugs.fun style)  
+              grid: "#4a5568",  // Darker grid for better contrast
+              text: "#718096"   // Muted text
             }}
             showPriceLine={true}
             priceLabelFormatter={(v) => v.toFixed(3) + "x"}
@@ -54,8 +45,8 @@ function CandlestickChart() {
             gridLines={8}
           />
           
-          {/* Right panel placeholder for leaderboard */}
-          <div className="absolute top-0 right-0 w-[260px] h-full bg-background/50 backdrop-blur-sm border-l border-border/50 p-4">
+          {/* Right panel placeholder for leaderboard (hidden on mobile) */}
+          <div className="leaderboard hidden md:block absolute top-0 right-0 w-[260px] h-full bg-background/50 backdrop-blur-sm border-l border-border/50 p-4">
             <div className="text-sm font-medium text-muted-foreground mb-4">
               Leaderboard
             </div>

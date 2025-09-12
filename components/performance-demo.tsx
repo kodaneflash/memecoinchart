@@ -31,11 +31,14 @@ export function PerformanceDemo() {
   const frameCountRef = useRef(0);
   const lastTimeRef = useRef(performance.now());
 
-  const { candles } = useCrashCandles(
+  const { completed, live } = useCrashCandles(
     isRunning ? seed : "stopped",
     gameId,
     isRunning ? DEMO_PARAMS : { ...DEMO_PARAMS, MAX_TICKS: 0 }
   );
+  
+  // Combine completed and live candles for the demo
+  const candles = live ? [...completed, live] : completed;
 
   // FPS counter
   useEffect(() => {
@@ -86,7 +89,7 @@ export function PerformanceDemo() {
     setGameId("1");
   };
 
-  const CanvasComponent = useWorker ? CanvasCandlesWorker : CanvasCandles;
+  // Removed CanvasComponent variable - now using conditional rendering
 
   return (
     <div className="space-y-4">
@@ -134,13 +137,24 @@ export function PerformanceDemo() {
           </div>
 
           <div className="h-96 border rounded-lg bg-background">
-            <CanvasComponent
-              candles={candles}
-              className="w-full h-full"
-              showPriceLine={true}
-              candleWidth={6}
-              gridLines={8}
-            />
+            {useWorker ? (
+              <CanvasCandlesWorker
+                candles={candles}
+                className="w-full h-full"
+                showPriceLine={true}
+                candleWidth={6}
+                gridLines={8}
+              />
+            ) : (
+              <CanvasCandles
+                completed={completed}
+                live={live}
+                className="w-full h-full"
+                showPriceLine={true}
+                candleWidth={6}
+                gridLines={8}
+              />
+            )}
           </div>
 
           <div className="text-xs text-muted-foreground space-y-1">

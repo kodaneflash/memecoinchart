@@ -2,7 +2,9 @@
 "use client";
 
 import { useEffect, useRef, useState, useCallback, useMemo } from "react";
-import { Candle, EngineParams, EnginePhase, startCandlesEngine } from "@/lib/candles-engine";
+import { Candle, EnginePhase, startCandlesEngine } from "@/lib/candles-engine";
+import { EngineParams } from "@/lib/derive-params";
+import { onTickFromHook } from "@/components/canvas-candles";
 
 const MAX_CANDLES = 1000;
 
@@ -70,9 +72,12 @@ export function useCrashCandles(
     liveRef.current = null;
     setPhase("running");
 
-    const ctl = startCandlesEngine(seed, gameId, { ...params, RUG_AT_END: true }, {
+    const ctl = startCandlesEngine(seed, gameId, params, {
       onTick(price) {
         if (runIdRef.current !== myRun) return; // Guard against stale callbacks
+        
+        // Bridge to canvas smoothing system
+        onTickFromHook(price);
         
         // Create or update live candle (no React state update)
         let live = liveRef.current;
@@ -118,6 +123,21 @@ export function useCrashCandles(
         if (runIdRef.current !== myRun) return;
         console.log("🎭 Phase change:", p);
         setPhase(p);
+        
+        // Handle restart after rug
+        if (p === "running" && phase === "resetting") {
+          console.log("🔄 Restarting game after rug");
+          // Clear state for new round
+          setCompleted([]);
+          liveRef.current = null;
+          pendingRef.current = [];
+          
+          // Start new engine with new derived params
+          setTimeout(() => {
+            // This would normally increment gameId or change seed for variety
+            console.log("🎮 Would start new game with different parameters");
+          }, 100);
+        }
       },
       onRug(tick) {
         if (runIdRef.current !== myRun) return;

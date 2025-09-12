@@ -75,7 +75,9 @@ export default function Page() {
             </Card>
           </div>
           {/* Sidebar with links */}
-          <Sidebar />
+          <div className="hidden md:block">
+            <Sidebar />
+          </div>
         </div>
       </div>
     </div>

@@ -1,5 +1,6 @@
 // lib/candles-engine.ts
 import seedrandom from "seedrandom";
+import { EngineParams } from "./derive-params";
 
 /** Copied & minimally adapted from the verify page */
 export function driftPrice(
@@ -36,24 +37,6 @@ export function driftPrice(
   return next < 0 ? 0 : next;
 }
 
-export interface EngineParams {
-  DRIFT_MIN: number;
-  DRIFT_MAX: number;
-  BIG_MOVE_CHANCE: number;
-  BIG_MOVE_MIN: number;
-  BIG_MOVE_MAX: number;
-  GOD_CANDLE_CHANCE: number;
-  GOD_CANDLE_MOVE: number;
-  RUG_PROB: number;           // per-tick probability
-  STARTING_PRICE: number;
-  MAX_TICKS: number;
-  VERSION?: "v1" | "v3";
-  TICK_MS?: number;           // simulation cadence
-  CANDLE_SIZE?: number;       // ticks per candle
-  MIN_TICKS_BEFORE_RUG?: number; // prevent instant rugs
-  RUG_AT_END?: boolean;       // force rug at end for demo
-}
-
 export type EnginePhase = "running" | "rug" | "resetting";
 
 export interface EngineCallbacks {
@@ -84,7 +67,7 @@ export function startCandlesEngine(
   callbacks: EngineCallbacks | ((c: Candle) => void),
   onRug?: (tick: number) => void
 ): EngineControl {
-  const p = { MIN_TICKS_BEFORE_RUG: 50, TICK_MS: 90, CANDLE_SIZE: 10, VERSION: "v3" as const, RUG_AT_END: false, ...params };
+  const p = { RUG_AT_END: false, ...params };
   const rng = seedrandom(`${serverSeed}-${gameId}`);
   let price = p.STARTING_PRICE;
   let tick = 0;
@@ -99,10 +82,24 @@ export function startCandlesEngine(
   let candleTick = 0;
   let phase: EnginePhase = "running";
 
-  let lastTime = performance.now();
-  let accumulator = 0;
-  let rafId: number;
   let isRunning = true;
+  let simAccumulator = 0;
+  let lastSimTime = performance.now();
+  let visTimer: NodeJS.Timeout | null = null;
+  
+  // Per-candle timing variance
+  let candleTickSpeed = 1.0; // Current candle's relative speed multiplier
+  let ticksInCurrentCandle = 0;
+  
+  function generateCandleTickSpeed(): number {
+    // Each candle gets its own speed: 0.4x to 2.5x normal speed
+    // Some candles fill very slowly, others relatively quickly
+    const speedVariance = 0.4 + rng() * 2.1; // 0.4 - 2.5x
+    
+    // Add some clustering - prefer slower speeds more often
+    const slowBias = Math.pow(rng(), 1.5); // Bias toward lower values
+    return 0.3 + slowBias * 2.2; // 0.3x - 2.5x with slow bias
+  }
 
   function processTick() {
     // Check for forced rug at end (demo mode)
@@ -152,8 +149,11 @@ export function startCandlesEngine(
         setTimeout(() => {
           // This would trigger a new game in practice
           console.log("🔄 Game reset - would start new round");
-        }, 2000);
-      }, 3000);
+          // Signal that we're ready to restart
+          phase = "running";
+          cbs.onPhase?.(phase);
+        }, 1200);
+      }, 2000);
       
       return stop();
     }
@@ -230,49 +230,79 @@ export function startCandlesEngine(
         high: h,
         low: l,
       };
-      console.log("🕯️ Emitting candle at tick", tick, "price", price.toFixed(4));
+      console.log("🕯️ Emitting candle at tick", tick, "price", price.toFixed(4), "speed was", candleTickSpeed.toFixed(2) + "x");
       cbs.onCandle(candle);
-      // reset for next candle
+      // reset for next candle and generate new speed
       o = price; h = price; l = price; candleTick = 0;
+      ticksInCurrentCandle = 0;
+      candleTickSpeed = generateCandleTickSpeed();
+      console.log("🎲 New candle speed:", candleTickSpeed.toFixed(2) + "x");
     }
   }
 
-  function rafLoop(currentTime: number) {
-    if (!isRunning) {
-      console.log("🛑 RAF loop stopped");
-      return;
-    }
+  function scheduleNextVisualTick() {
+    if (!isRunning) return;
+    
+    // Tempo phrases: modulate Poisson mean with low-freq sine
+    const t = performance.now() * 0.001;
+    const tempoFactor = 0.8 + 0.4 * (0.5 + 0.5 * Math.sin(t * 0.35)); // 0.8–1.2x
+    
+    // Apply per-candle speed multiplier + intra-candle variation
+    const candleProgress = ticksInCurrentCandle / p.CANDLE_SIZE;
+    const intraCandleVariation = 0.7 + 0.6 * Math.random(); // 0.7x - 1.3x per tick
+    const candleSpeedFactor = (1.0 / candleTickSpeed) * intraCandleVariation;
+    const mean = p.VIS_TICK_MS_BASE * tempoFactor * candleSpeedFactor;
+    
+    // Exponential / Poisson: random gaps around adjusted mean
+    const lambda = 1 / mean;
+    const jitterMs = Math.max(20, Math.round(-Math.log(1 - Math.random()) / lambda));
+    
+    visTimer = setTimeout(emitOneVisualTick, jitterMs);
+  }
 
-    const deltaTime = currentTime - lastTime;
-    lastTime = currentTime;
-    accumulator += deltaTime;
-
-    let ticksProcessed = 0;
-    // Process fixed timesteps
-    while (accumulator >= p.TICK_MS!) {
+  function emitOneVisualTick() {
+    if (!isRunning) return;
+    
+    // Advance simulation by fixed steps (deterministic)
+    const currentTime = performance.now();
+    const deltaTime = currentTime - lastSimTime;
+    lastSimTime = currentTime;
+    simAccumulator += deltaTime;
+    
+    // Process 1-2 simulation steps per visual tick
+    let stepsThisTick = 0;
+    while (simAccumulator >= p.SIM_DT_MS && stepsThisTick < 3) {
       processTick();
-      accumulator -= p.TICK_MS!;
-      ticksProcessed++;
+      simAccumulator -= p.SIM_DT_MS;
+      stepsThisTick++;
       if (!isRunning) break;
     }
-
-    if (ticksProcessed > 0) {
-      console.log("⏱️ Processed", ticksProcessed, "ticks, current tick:", tick);
+    
+    // Emit visual tick and track candle progress
+    if (stepsThisTick > 0) {
+      ticksInCurrentCandle += stepsThisTick;
+      cbs.onTick?.(price);
     }
-
+    
     if (isRunning) {
-      rafId = requestAnimationFrame(rafLoop);
+      scheduleNextVisualTick();
     }
   }
 
-  // Start the RAF loop
+  // Start the visual tick system
   console.log("🎮 Starting candles engine with params:", p);
-  rafId = requestAnimationFrame(rafLoop);
+  
+  // Initialize first candle speed
+  candleTickSpeed = generateCandleTickSpeed();
+  console.log("🎲 First candle speed:", candleTickSpeed.toFixed(2) + "x");
+  
+  scheduleNextVisualTick();
 
   function stop() { 
     isRunning = false;
-    if (rafId) {
-      cancelAnimationFrame(rafId);
+    if (visTimer) {
+      clearTimeout(visTimer);
+      visTimer = null;
     }
   }
   return { stop };
